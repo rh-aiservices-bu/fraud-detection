@@ -196,6 +196,63 @@ class WorkflowTests(unittest.TestCase):
         with patch.dict(os.environ, {"AWS_S3_ENDPOINT": "https://workbench.example"}):
             self.assertEqual(wf.settings()["AWS_S3_ENDPOINT"], "https://workbench.example")
 
+    def test_workshop_connection_names_follow_the_attached_bucket(self):
+        for name in ("my-storage", "pipeline-artifacts"):
+            with self.subTest(name=name):
+                with patch.dict(os.environ, {"AWS_S3_BUCKET": name, "S3_CONNECTION_NAME": ""}):
+                    manifest = wf.stage_data(self.frames, self.s3)
+                self.assertEqual(manifest["connection"], name)
+                self.assertEqual(manifest["bucket"], name)
+
+        with patch.dict(os.environ, {"S3_CONNECTION_NAME": ""}), \
+             self.assertRaisesRegex(ValueError, "Kubernetes Secret name"):
+            wf.connection_name()
+        self.assertEqual(wf.connection_name(), "connection")
+
+    def test_kfp_uses_workbench_configuration_and_refreshes_projected_token(self):
+        from kfp.client import KF_PIPELINES_SA_TOKEN_ENV
+
+        namespace = self.root / "namespace"
+        namespace.write_text("workshop-project\n")
+        runtime = self.root / "odh_dsp.json"
+        runtime.write_text(json.dumps({"metadata": {
+            "api_endpoint": "https://pipelines.example/apis/v2beta1/",
+        }}))
+        token_path = self.root / "token"
+        token_path.write_text("projected-token")
+        env = {KF_PIPELINES_SA_TOKEN_ENV: str(token_path), "KF_PIPELINES_SSL_SA_CERTS": "/ca.pem"}
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(wf, "WORKBENCH_NAMESPACE", namespace), \
+             patch.object(wf, "WORKBENCH_PIPELINES", runtime), \
+             patch("kfp.Client") as client:
+            wf.kfp_client()
+        options = client.call_args.kwargs
+        self.assertEqual(options["host"], "https://pipelines.example")
+        self.assertEqual(options["namespace"], "workshop-project")
+        self.assertEqual(options["ssl_ca_cert"], "/ca.pem")
+        self.assertIsNone(options["existing_token"])
+        token_path.write_text("refreshed-token")
+        config = SimpleNamespace(api_key={})
+        options["credentials"].refresh_api_key_hook(config)
+        self.assertEqual(config.api_key["authorization"], "refreshed-token")
+
+    def test_kfp_supports_an_explicit_endpoint_and_local_login(self):
+        env = {"RHOAI_PROJECT": "local-project", "KFP_ENDPOINT": "https://pipelines.example/proxy/"}
+        with patch.dict(os.environ, env, clear=True), \
+             patch("kfp.client.KF_PIPELINES_SA_TOKEN_PATH", str(self.root / "missing-token")), \
+             patch.object(wf, "kubernetes_authorization", return_value="Bearer login-token") as login, \
+             patch("kfp.Client") as client:
+            wf.kfp_client()
+            self.assertEqual(client.call_args.kwargs, {
+                "host": "https://pipelines.example/proxy", "namespace": "local-project",
+                "existing_token": "login-token", "credentials": None, "ssl_ca_cert": None,
+            })
+            login.reset_mock()
+            with patch.dict(os.environ, {"RHOAI_TOKEN": "explicit-token"}):
+                wf.kfp_client()
+            self.assertEqual(client.call_args.kwargs["existing_token"], "explicit-token")
+            login.assert_not_called()
+
     def test_placeholder_error_identifies_overriding_environment(self):
         with patch.dict(os.environ, {"AWS_S3_ENDPOINT": "https://s3.YOUR_REGION.amazonaws.com"}):
             with patch("boto3.client") as client:
@@ -417,7 +474,7 @@ class WorkflowTests(unittest.TestCase):
     def test_monitoring_auth_errors_preserve_state_and_hide_response(self):
         from kfp_server_api.exceptions import ApiException
 
-        for status, message in [(401, "RHOAI_TOKEN may be expired"), (403, "can read runs")]:
+        for status, message in [(401, "workbench's Pipelines credentials"), (403, "can read runs")]:
             with self.subTest(status=status):
                 self.record_run(state="RUNNING")
                 before = (wf.OUTPUTS / "run.json").read_bytes()
@@ -455,6 +512,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(all(len(value) == 1 for instance in encoded for value in instance.values()))
         self.assertEqual(post.call_args.args[0], "https://model.example/v1/models/fraud-automl:predict")
         self.assertTrue(post.call_args.kwargs["verify"])
+        with patch("requests.post", return_value=response) as post:
+            wf.predict("https://model.example", rows, model_name="dashboard-fraud")
+        self.assertEqual(post.call_args.args[0], "https://model.example/v1/models/dashboard-fraud:predict")
+        self.assertEqual(wf.read("serving_result.json")["model_name"], "dashboard-fraud")
         with patch("requests.post", side_effect=requests.ConnectionError("offline")):
             with self.assertRaises(requests.ConnectionError):
                 wf.predict("https://model.example", rows)
@@ -734,8 +795,7 @@ class WorkflowTests(unittest.TestCase):
 class NotebookTests(unittest.TestCase):
     def test_notebooks_validate_and_have_valid_python(self):
         root = Path(__file__).resolve().parents[1]
-        paths = [*root.glob("*.ipynb"), *(root / "ui").glob("*.ipynb")]
-        for path in sorted(paths):
+        for path in sorted(root.glob("*.ipynb")):
             notebook = nbformat.read(path, as_version=4)
             nbformat.validate(notebook)
             for cell in notebook.cells:

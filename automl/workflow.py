@@ -28,6 +28,9 @@ FEATURES = [
 ]
 LABEL = "fraud"
 DATA_PREFIX = "fraud-detection/automl/data"
+WORKBENCH_NAMESPACE = Path("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+WORKBENCH_PIPELINES = Path("/opt/app-root/runtimes/odh_dsp.json")
+WORKSHOP_CONNECTIONS = {"my-storage", "pipeline-artifacts"}
 
 
 def settings():
@@ -36,10 +39,34 @@ def settings():
 
 
 def required(name):
-    value = settings().get(name, "").strip()
+    value = (settings().get(name) or "").strip()
     if not value:
         raise ValueError(f"Set {name} in automl/.env or the workbench environment.")
     return value
+
+
+def project_namespace():
+    project = (settings().get("RHOAI_PROJECT") or "").strip()
+    if project:
+        return project
+    if WORKBENCH_NAMESPACE.is_file():
+        project = WORKBENCH_NAMESPACE.read_text().strip()
+        if project:
+            return project
+    return required("RHOAI_PROJECT")
+
+
+def connection_name():
+    name = (settings().get("S3_CONNECTION_NAME") or "").strip()
+    if name:
+        return name
+    bucket = required("AWS_S3_BUCKET")
+    if bucket in WORKSHOP_CONNECTIONS:
+        return bucket
+    raise ValueError(
+        "Set S3_CONNECTION_NAME to the Kubernetes Secret name of your S3 Connection. "
+        "The workshop setup uses my-storage and pipeline-artifacts."
+    )
 
 
 def save(name, value):
@@ -89,15 +116,44 @@ def s3_client(*, artifacts=False):
         "s3", endpoint_url=endpoint,
         aws_access_key_id=env.get("AWS_ACCESS_KEY_ID") or None,
         aws_secret_access_key=env.get("AWS_SECRET_ACCESS_KEY") or None,
-        region_name=env.get("AWS_DEFAULT_REGION", "us-east-1"),
+        region_name=env.get("AWS_DEFAULT_REGION") or "us-east-1",
         verify=True,
     )
 
 
 def kfp_client():
     import kfp
+    from kfp.client import (
+        KF_PIPELINES_SA_TOKEN_ENV,
+        KF_PIPELINES_SA_TOKEN_PATH,
+        ServiceAccountTokenVolumeCredentials,
+    )
 
     env = settings()
+    host = (env.get("KFP_ENDPOINT") or env.get("KF_PIPELINES_ENDPOINT") or "").strip()
+    if not host and WORKBENCH_PIPELINES.is_file():
+        runtime = json.loads(WORKBENCH_PIPELINES.read_text())
+        host = (runtime.get("metadata", {}).get("api_endpoint") or "").strip()
+    if not host:
+        raise ValueError(
+            "No Pipelines API endpoint found. Configure the project's pipeline server "
+            "and restart the workbench, or set KFP_ENDPOINT to its API URL."
+        )
+    host = host.rstrip("/").removesuffix("/apis/v2beta1")
+    token = (env.get("RHOAI_TOKEN") or "").strip()
+    token_path = env.get(KF_PIPELINES_SA_TOKEN_ENV) or KF_PIPELINES_SA_TOKEN_PATH
+    credentials = None
+    if not token:
+        if Path(token_path).is_file():
+            credentials = ServiceAccountTokenVolumeCredentials(path=token_path)
+        else:
+            authorization = kubernetes_authorization()
+            if not authorization:
+                raise ValueError(
+                    "No Pipelines bearer token available. Use a workbench with Pipelines enabled, "
+                    "run oc login for the cluster, or set RHOAI_TOKEN."
+                )
+            token = authorization.split(" ", 1)[1]
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore",
@@ -106,9 +162,9 @@ def kfp_client():
             module=r"^kfp\.client\.client$",
         )
         return kfp.Client(
-            host=required("KFP_ENDPOINT"), namespace=required("RHOAI_PROJECT"),
-            existing_token=required("RHOAI_TOKEN"),
-            ssl_ca_cert=env.get("REQUESTS_CA_BUNDLE") or None,
+            host=host, namespace=project_namespace(),
+            existing_token=token or None, credentials=credentials,
+            ssl_ca_cert=env.get("REQUESTS_CA_BUNDLE") or env.get("KF_PIPELINES_SSL_SA_CERTS") or None,
         )
 
 
@@ -203,7 +259,7 @@ def stage_data(frames, s3, *, merge_validation=None):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
     prefix = DATA_PREFIX + "/" + stamp
     bucket = required("AWS_S3_BUCKET")
-    manifest = {"bucket": bucket, "connection": required("S3_CONNECTION_NAME"),
+    manifest = {"bucket": bucket, "connection": connection_name(),
                 "merged_validation": merge, "features": FEATURES,
                 "source_paths": {split: frame.attrs.get("source_path") for split, frame in frames.items()},
                 "source_splits": data_summary(frames), "datasets": {}}
@@ -348,10 +404,11 @@ def submit_experiment(client, manifest, *, new_run=False, preset=None, metric=No
     missing = set(args) - definitions
     if missing:
         raise RuntimeError(f"Managed pipeline version lacks {sorted(missing)}. Update the installed AutoML pipeline.")
+    project = project_namespace()
     with _without_sdk_links():
         experiment = client.create_experiment(
             name=experiment_name,
-            namespace=required("RHOAI_PROJECT"),
+            namespace=project,
         )
     job_name = "fraud-automl-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     with _without_sdk_links():
@@ -360,7 +417,7 @@ def submit_experiment(client, manifest, *, new_run=False, preset=None, metric=No
             pipeline_id=pipeline_id, version_id=version_id, params=args, enable_caching=False,
         )
     record = {"run_id": run.run_id, "pipeline_id": pipeline_id, "pipeline_name": name,
-              "pipeline_version_id": version_id, "project": required("RHOAI_PROJECT"),
+              "pipeline_version_id": version_id, "project": project,
               "experiment_name": experiment_name,
               "arguments": args, "data": manifest, "state": "SUBMITTED",
               "submitted_at": datetime.now(timezone.utc).isoformat(),
@@ -427,16 +484,15 @@ def monitor_experiment(client=None):
             if exc.status == 401:
                 raise RuntimeError(
                     f"Pipeline API returned HTTP 401 while monitoring run {record['run_id']}. "
-                    "RHOAI_TOKEN may be expired or invalid. Renew oc login if needed, "
-                    "obtain the current token with oc whoami -t, and update RHOAI_TOKEN in automl/.env. "
-                    "A workbench/kernel RHOAI_TOKEN overrides the file; update that value or restart the kernel if needed. "
-                    "Then rerun wf.monitor_experiment() to read current credentials and monitor the same run. "
+                    "Check the workbench's Pipelines credentials or renew your OpenShift login. "
+                    "If you use a manual token, update RHOAI_TOKEN with oc whoami -t. "
+                    "Rerun wf.monitor_experiment() to read current credentials and monitor the same run. "
                     "This monitoring error did not cancel the run; no new submission or upload is needed."
                 ) from None
             if exc.status == 403:
                 raise RuntimeError(
                     f"Pipeline API returned HTTP 403 while monitoring run {record['run_id']}. "
-                    "Check that the identity used by RHOAI_TOKEN can read runs in the saved project's pipeline server. "
+                    "Check that the workbench or OpenShift identity can read runs in the saved project's pipeline server. "
                     "After correcting access, rerun wf.monitor_experiment(). The run was not canceled."
                 ) from None
             raise
@@ -607,7 +663,7 @@ def deployment_manifests(api):
     run, result = read("run.json"), read("results.json")
     if result["run_id"] != run["run_id"]:
         raise ValueError("Collect results for the current run before deploying")
-    namespace = required("RHOAI_PROJECT")
+    namespace = project_namespace()
     if namespace != run["project"]:
         raise ValueError("Serving project must match the recorded pipeline project")
     template = runtime_template(api)
@@ -750,7 +806,7 @@ def create_deployment(api, manifests):
 
 def serving_endpoint(api):
     env = settings()
-    namespace, name = required("RHOAI_PROJECT"), env.get("MODEL_NAME", "fraud-automl")
+    namespace, name = project_namespace(), env.get("MODEL_NAME", "fraud-automl")
     deadline = time.monotonic() + int(env.get("SERVING_TIMEOUT_SECONDS", "1200"))
     while time.monotonic() < deadline:
         service = api.get_namespaced_custom_object(
@@ -773,19 +829,8 @@ def serving_endpoint(api):
     raise TimeoutError("Serving readiness timed out. Inspect model events, storage credentials and pod logs in the dashboard.")
 
 
-def prediction_headers(env):
-    """Resolve inference credentials per request; never persist or display tokens."""
-    mode = env.get("PREDICT_AUTH_MODE", "auto").strip().lower()
-    if mode not in {"auto", "token", "none"}:
-        raise ValueError("PREDICT_AUTH_MODE must be auto, token or none")
-    if mode == "none":
-        return {}
-    token = env.get("PREDICT_TOKEN", "").strip()
-    if token:
-        return {"Authorization": f"Bearer {token}"}
-    if mode == "token":
-        raise ValueError("PREDICT_AUTH_MODE=token requires PREDICT_TOKEN")
-
+def kubernetes_authorization():
+    """Read the workbench ServiceAccount or current kubeconfig credentials."""
     from kubernetes import client, config
     from kubernetes.config.config_exception import ConfigException
 
@@ -798,8 +843,26 @@ def prediction_headers(env):
         # The SDK refreshes credentials here when its authentication provider supports it.
         authorization = configuration.get_api_key_with_prefix("authorization")
     except ConfigException:
-        authorization = None
-    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization
+    return None
+
+
+def prediction_headers(env):
+    """Resolve inference credentials per request; never persist or display tokens."""
+    mode = env.get("PREDICT_AUTH_MODE", "auto").strip().lower()
+    if mode not in {"auto", "token", "none"}:
+        raise ValueError("PREDICT_AUTH_MODE must be auto, token or none")
+    if mode == "none":
+        return {}
+    token = env.get("PREDICT_TOKEN", "").strip()
+    if token:
+        return {"Authorization": f"Bearer {token}"}
+    if mode == "token":
+        raise ValueError("PREDICT_AUTH_MODE=token requires PREDICT_TOKEN")
+    authorization = kubernetes_authorization()
+    if not authorization:
         raise ValueError(
             "No inference bearer token available. Run oc login for the serving cluster, "
             "use an authorized workbench ServiceAccount, or set PREDICT_TOKEN. "
@@ -824,14 +887,14 @@ def prediction_error_detail(response, env, headers):
     return detail[:2000] + (" ... [truncated]" if len(detail) > 2000 else "")
 
 
-def predict(endpoint, rows):
+def predict(endpoint, rows, *, model_name=None):
     """Accept scalar records; encode list-valued instances for AutoGluon KServe v1."""
     import requests
 
     if not rows or any(set(row) != set(FEATURES) for row in rows):
         raise ValueError("Each instance must include exactly the seven training features")
     env = settings()
-    name = env.get("MODEL_NAME", "fraud-automl")
+    name = model_name or env.get("MODEL_NAME", "fraud-automl")
     if read("results.json")["run_id"] != read("run.json")["run_id"]:
         raise ValueError("Collect results for the current run before scoring")
     # An unsuccessful retry must not leave a previous smoke-test success in the report.

@@ -1,17 +1,6 @@
-# Maintain screenshots in the UI walkthrough
+# Maintain the AutoML dashboard screenshots
 
-The four notebooks in `automl/ui/` are Markdown-only UI instructions with screenshots. The capture checklist below explains what each image should show. Visible screenshot captions are intentionally omitted from the notebooks; keep capture instructions in this guide.
-
-1. Follow the step on your installed RHOAI release. Capture the screen described in the checklist below.
-2. Replace the matching PNG in this folder, keeping its filename. No notebook source edit is needed; reload the notebook to refresh the image.
-3. Add a screenshot for each important navigation action, dialog, form, review screen, and verification result. Keep the control and its project/run/model context visible. Use a thin red rectangle around the next click or value to check; number multiple clicks in their actual order. Do not draw over field values or modify observed metrics, statuses, or predictions.
-4. If a UI field/menu differs, update the notebook instruction and this checklist to match your captured release. Do not invent controls that are absent.
-5. Hide access keys, tokens, Authorization values, private account information, and any credentials before committing the image.
-6. Keep actual metrics and outcomes truthful. For failed runs or predictions, capture the observed failure rather than a success example.
-
-Screenshot cells normally display images at a width of 1500 px, shrinking to fit a narrower notebook window while preserving their proportions. The compact terminal response image uses 500 px for readability. Click an image to open the original at full resolution. You can keep high-resolution PNG captures; resizing the files is unnecessary. Images remain separate files so GitHub and Jupyter can render them without embedded attachments. If you rename an image, double-click its Markdown cell and update both the HTML `src` and `href` paths.
-
-Filenames use `<notebook>_<sequence>_<description>.png`, for example `00_1_create_project.png`. The sequence starts at 1 in each notebook and follows the order of its screenshots.
+The [dashboard walkthrough](../../../pages/training-with-automl-ui.adoc) uses these PNGs directly. Capture the step on the installed release, highlight the relevant control with a thin red box, and redact credentials and tokens. To replace an image, keep its filename. When adding or renaming an image, update the AsciiDoc reference and the checklist.
 
 | ID | Filename | Capture |
 | --- | --- | --- |
@@ -39,17 +28,9 @@ Filenames use `<notebook>_<sequence>_<description>.png`, for example `00_1_creat
 | UI-16C | `03_8_inference_token.png` | Show the deployed model access/token controls used to obtain an authorized inference token. Keep the model context visible, but hide the entire token value and any Authorization header. |
 | UI-17 | `03_9_prediction_results.png` | Show the terminal output from the curl request: the actual HTTP status and returned predictions for both transactions. Highlight the predictions array and HTTP status while keeping their order visible. Hide tokens and Authorization values; capture a failure honestly if the request failed. |
 
-UI-01–03 (including UI-02A and UI-02B): `00_setup_and_data.ipynb`; UI-04–06 and UI-08–10: `01_create_experiment.ipynb`; UI-11–13: `02_review_results.ipynb`; UI-14A–14C, UI-14–15, UI-16A–16C, and UI-17: `03_deploy_and_predict.ipynb`.
+## Follow-up captures
 
-The current AutoML flow accepts only the training dataset (train.csv). Separate evaluation/test data cannot be supplied in this release; that capability is planned for later. The object-storage console and terminal curl request are identified separately from the AutoML screens. UI-16A–16C show where to obtain PREDICT_ENDPOINT, MODEL_NAME, and PREDICT_TOKEN in the UI; always hide the token value. The curl command itself needs no screenshot; UI-17 captures its output in step 7. UI-10 shows the existing run configuration, not an alternative submission route.
-
-## Shared images in the published workshop
-
-The Antora chapter `training-with-automl-ui.adoc` displays these same 23 images beside the relevant procedure and verification steps. `workshop/docs/modules/ROOT/assets/images/automl` is a relative symlink to this directory, so replacing a PNG updates both the notebook and published workshop without maintaining duplicate images. Keep this relative link intact when moving screenshot files.
-
-## Follow-up captures needed
-
-The current images cover the navigation actions and main results. The following dialogs/forms need additional captures from the installed release. Do not replace them with mock screens or link to files before the captures exist. Add each real capture immediately after its corresponding instruction in the notebook and Antora chapter, with a red box around the next control.
+Add these captures beside the corresponding procedure steps when they are available.
 
 | Interaction | Required capture | Place after |
 | --- | --- | --- |
@@ -60,4 +41,4 @@ The current images cover the navigation actions and main results. The following 
 | Deploy the registered version | Deployment form showing target project, Predictive model, hardware profile, autogluon-1, artifact location, and Require token authentication; highlight Deploy model | UI-14 |
 | Copy the external endpoint | Open endpoint dialog with external URL and copy control highlighted | UI-16A |
 
-Use a descriptive suffix for additional filenames, such as `03_4_deploy_model_form.png`, and assign a unique screenshot ID in notebook metadata. Update this checklist and the screenshot count when adding a capture.
+Use a descriptive suffix for additional filenames, such as `03_4_deploy_model_form.png`,. Update this checklist when adding a capture.

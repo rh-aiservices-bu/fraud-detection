@@ -1,13 +1,8 @@
 # fraud-detection
 
-URL for Workshop Instructions: <https://rh-aiservices-bu.github.io/fraud-detection/>
+Follow the [Fraud Detection Workshop](https://rh-aiservices-bu.github.io/fraud-detection/).
 
-An additional [AutoML workflow](automl/README.md) provides linked notebooks for preparing
-the same fraud dataset, running the RHOAI tabular managed pipeline, inspecting results,
-and deploying an AutoGluon predictor to score Sally's transactions. Start with
-[data preparation](automl/00_prepare_data.ipynb); configuration is documented in
-[automl/.env.example](automl/.env.example). The existing workshop flow remains available.
+The AutoML chapter shows how to train a model, compare predictors, deploy one, and score sample transactions.
 
-For the dashboard walkthrough with screenshots, start with
-[AutoML through the UI](automl/ui/00_setup_and_data.ipynb), then deploy through Model Registry
-and send the sample prediction request with `curl`.
+1. [Use the dashboard](https://rh-aiservices-bu.github.io/fraud-detection/fraud-detection-workshop/training-with-automl-ui.html)
+2. [Use the Python notebooks](automl/README.md)
