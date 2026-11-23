@@ -26,7 +26,7 @@ The [dashboard walkthrough](../../../pages/training-with-automl-ui.adoc) uses th
 | UI-16A | `03_6_inference_endpoint.png` | Show the Ready deployment with Internal and external endpoint highlighted. Add the opened endpoint dialog with the external URL copy control as a follow-up capture below. |
 | UI-16B | `03_7_model_resource_name.png` | Show the deployed model resource name in the deployment details, sample inference URL, or InferenceService metadata.name view available in your UI. Highlight the exact value used after /v1/models/; hide any credentials. |
 | UI-16C | `03_8_inference_token.png` | Show the deployed model access/token controls used to obtain an authorized inference token. Keep the model context visible, but hide the entire token value and any Authorization header. |
-| UI-17 | `03_9_prediction_results.png` | Show the terminal output from the curl request: the actual HTTP status and returned predictions for both transactions. Highlight the predictions array and HTTP status while keeping their order visible. Hide tokens and Authorization values; capture a failure honestly if the request failed. |
+| UI-17 | `03_9_prediction_results.png` | Capture both curl requests, with one class label and the HTTP status for each transaction. Highlight the predictions and HTTP status. Hide tokens and Authorization values. Once replaced, update the caption in the walkthrough, which describes the current combined response. |
 
 ## Follow-up captures
 

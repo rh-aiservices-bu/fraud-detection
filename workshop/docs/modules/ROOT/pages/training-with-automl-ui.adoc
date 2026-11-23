@@ -12,7 +12,7 @@ The dashboard uses `data/train.csv` for training and internal evaluation. To sup
 
 * Access to {productname-short} with the `autogluon-tabular-training-pipeline` managed definition and a compatible AutoGluon serving runtime.
 * Access to a Model Registry that can register models for your project, or an administrator who can create one and grant access.
-* A terminal with Bash and `curl` that can reach the model's inference endpoint.
+* A terminal with Bash or Zsh and `curl` that can reach the model's inference endpoint.
 
 . Open your existing workshop project or xref:setting-up-your-project.adoc[create a project].
 +
@@ -20,7 +20,7 @@ image::automl-ui/00_1_create_project.png[Create a project from the Projects page
 . Use the project's *My Storage* and *Pipeline Artifacts* connections. If you need to set them up, xref:running-a-script-to-install-storage.adoc[run the workshop storage job] to create both buckets and connections. If you already have your own S3 buckets, xref:creating-connections-to-storage.adoc[connect your own storage].
 +
 image::automl-ui/00_2_storage_connections.png[Find the storage connections in the project]
-. If your project's pipeline server is not running yet, xref:enabling-ai-pipelines.adoc[configure it using Pipeline Artifacts] and wait for it to become ready.
+. xref:enabling-ai-pipelines.adoc[Configure the pipeline server] with the S4 *Pipeline Artifacts* connection and wait for it to become ready. If the server is already running, verify that it uses the `pipeline-artifacts` bucket on S4.
 +
 image::automl-ui/00_3_pipeline_server.png[Configure the pipeline server from the project's Pipelines tab]
 . In *Develop and train → Pipelines → Pipeline definitions*, locate `autogluon-tabular-training-pipeline`. Ask your administrator if the managed definition is missing.
@@ -87,7 +87,7 @@ image::automl-ui/03_3_register_model.png[Select Register model from the predicto
 . Open *AI hub → Models → Registry*. Find the registered model and choose *Deploy v1* from its actions menu.
 +
 image::automl-ui/03_4_deploy_model.png[Deploy the registered version from Model Registry]
-. Select your project, set *Model type* to *Predictive model*, and choose an available CPU hardware profile, such as `default-profile`. Set *Model framework* to `autogluon-1`. Verify that the source points to the run's complete `predictor/` directory in *Pipeline Artifacts* or your pipeline server's artifact storage. Enable *Require token authentication* and click *Deploy model*.
+. Select your project, set *Model type* to *Predictive model*, and choose an available CPU hardware profile, such as `default-profile`. Set *Model framework* to `autogluon-1`. Verify that the source points to the run's complete `predictor/` directory in *Pipeline Artifacts* or your pipeline server's artifact storage. Under *Model access*, select *Make model deployment available through an external route* and *Require token authentication*. Click *Deploy model*.
 . Open *AI hub → Models → Deployments*, select your project, and wait for the deployment to become *Ready*.
 +
 image::automl-ui/03_5_model_ready.png[Check that the model deployment is Ready]
@@ -103,16 +103,16 @@ image::automl-ui/03_7_model_resource_name.png[Find the deployed model resource n
 . Expand the deployment row and copy an authorized inference token from *Auth tokens*.
 +
 image::automl-ui/03_8_inference_token.png[Find the Auth tokens copy control]
-. In a Bash terminal, set the two values below. Paste the token at the hidden prompt and press Enter.
+. In Bash or Zsh, set the endpoint, model name, and inference token.
 +
 [source,bash]
 ----
 PREDICT_ENDPOINT='https://<YOUR_INFERENCE_HOST>'
 MODEL_NAME='<YOUR_MODEL_RESOURCE_NAME>'
-read -r -s -p 'Inference token: ' PREDICT_TOKEN
-printf '\n'
+PREDICT_TOKEN='PASTE_YOUR_TOKEN_HERE'
 ----
-. In the same terminal, send Sally's local coffee purchase followed by a suspicious online purchase. The AutoGluon KServe v1 API expects a list for each named feature. If your cluster uses a private CA, add `--cacert /path/to/cluster-ca.pem` to the command.
+. In the same terminal, run each request below. The AutoGluon KServe v1 API expects a list for each named feature. If your cluster uses a private CA, add `--cacert /path/to/cluster-ca.pem` to both commands.
+.. *Legitimate transaction.* Sally buys coffee near home and pays with her card's chip and PIN.
 +
 [source,bash]
 ----
@@ -131,7 +131,21 @@ curl --silent --show-error --fail-with-body --request POST \
       "used_chip": [1.0],
       "used_pin_number": [1.0],
       "online_order": [0.0]
-    },
+    }
+  ]
+}'
+----
+.. *Potential fraud.* An online purchase occurs far from Sally's home and her previous transaction.
++
+[source,bash]
+----
+curl --silent --show-error --fail-with-body --request POST \
+  "${PREDICT_ENDPOINT%/}/v1/models/${MODEL_NAME}:predict" \
+  --header "Authorization: Bearer ${PREDICT_TOKEN}" \
+  --header 'Content-Type: application/json' \
+  --write-out '\nHTTP status: %{http_code}\n' \
+  --data '{
+  "instances": [
     {
       "distance_from_home": [150.0],
       "distance_from_last_transaction": [100.0],
@@ -147,9 +161,11 @@ curl --silent --show-error --fail-with-body --request POST \
 
 .Verification
 
-* Check for HTTP 200 and a JSON `predictions` array with two results in request order. The returned values are class labels, such as `0` (legitimate) and `1` (fraud). The labels depend on your trained predictor.
+* Check that each request returns HTTP 200 and a JSON `predictions` array containing one class label. The trained predictor can return `0` (legitimate) or `1` (fraud).
 +
-image::automl-ui/03_9_prediction_results.png[Check the predictions array and HTTP status of the request,500]
+The screenshot shows the response for the same transactions sent together.
++
+image::automl-ui/03_9_prediction_results.png[Example HTTP status and class labels for both transactions in one response,500]
 * For HTTP 401 or 403, check the token and model access. For HTTP 404, verify the base endpoint and model resource name. For HTTP 500, inspect the response and the serving container's logs.
 
 When finished, run `unset PREDICT_TOKEN`, stop or delete your deployment, and clean up your own unused runs, objects, and registry versions.
