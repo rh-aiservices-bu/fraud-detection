@@ -43,55 +43,9 @@ image::projects/ocp-console-select-project.png[Select a project, 200]
 +
 image::projects/ocp-console-project-selected.png[Selected project, 200]
 
-. Copy the following code and paste it into the *Import YAML* editor.
+. Open the workshop's link:https://github.com/rh-aiservices-bu/fraud-detection/blob/main/setup/setup-s3-job.yaml[`setup-s3-job.yaml` file^], use *Copy raw file*, and paste its contents into the *Import YAML* editor.
 +
-NOTE: This code is the contents of the `setup-s3-job.yaml` file. It applies the `setup-s3-no-sa.yaml` file.
-+
-[.lines_space]
-[.console-input]
-[source, yaml]
-----
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: demo-setup
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: demo-setup-edit
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: edit
-subjects:
-  - kind: ServiceAccount
-    name: demo-setup
----
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: create-s3-storage
-spec:
-  selector: {}
-  template:
-    spec:
-      containers:
-        - args:
-            - -ec
-            - |-
-              echo -n 'Setting up S4 instance and connections'
-              oc apply -f https://github.com/rh-aiservices-bu/fraud-detection/raw/main/setup/setup-s3-no-sa.yaml
-          command:
-            - /bin/bash
-          image: image-registry.openshift-image-registry.svc:5000/openshift/tools:latest
-          imagePullPolicy: IfNotPresent
-          name: create-s3-storage
-      restartPolicy: Never
-      serviceAccount: demo-setup
-      serviceAccountName: demo-setup
-----
+The job applies `setup/setup-s3-no-sa.yaml` to set up S4 and its connections.
 
 . Click *Create*.
 

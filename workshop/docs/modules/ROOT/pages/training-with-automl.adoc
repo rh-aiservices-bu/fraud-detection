@@ -1,0 +1,25 @@
+= Train and serve a fraud detection model with AutoML in Python
+:page-toclevels: 1
+
+Use four Python notebooks to run the managed AutoML pipeline with a separate evaluation CSV, inspect the selected model, and score two sample transactions. For the dashboard workflow, see xref:training-with-automl-ui.adoc[Train and serve with AutoML in the dashboard].
+
+== Prepare your workbench
+
+. Reuse the project, storage connections, and pipeline server from xref:training-with-automl-ui.adoc#automl-project-setup[the dashboard setup]. The Python notebooks upload their own data. Check that your installed `autogluon-tabular-training-pipeline` supports the `test_data_*` inputs.
+. Once the pipeline server is ready, follow xref:creating-a-workbench.adoc[Create a workbench]. When attaching storage, select *Pipeline Artifacts* for the AutoML workbench. The notebooks can then stage data and read the pipeline outputs with the same credentials. If you are reusing a workbench with *My Storage* attached, see the xref:#python-connection-notes[connection notes below].
+. Follow xref:importing-files-into-jupyter.adoc[Import tutorial files] and open `automl/00_prepare_data.ipynb`. If you are reviewing a branch, check out the one that contains the AutoML notebooks. The standard workbench supplies the project namespace, pipeline endpoint and credentials, and attached storage settings. Start with the dependency installation cell and restart the kernel if prompted.
+
+== Run the notebooks
+
+. *00 – Prepare data.* Review the CSV paths in `DATA_FILES` and the destination bucket, then upload the prepared data. The defaults merge `train.csv` and `validate.csv` into 800,000 training rows and reserve `test.csv` (200,000 rows) for external evaluation. To use your own two files, set `validate` to `None` and `MERGE_VALIDATION` to `False`. Keep the same seven feature columns and binary `fraud` label.
+. *01 – Experiment.* Review `EXPERIMENT_OPTIONS`, then submit and monitor the managed run. The defaults are `speed`, ROC AUC, and one predictor. Leave `START_NEW_RUN = False` to reuse the saved run on a rerun. To apply new settings or uploaded data, set it to `True` for one submission, then reset it to `False`. Rerun only the monitoring cell to resume watching a run.
+. *02 – Results.* Check the leaderboard and the verified evaluation row count. The pipeline uses the external test set to rank candidates. The notebook links to the generated experiment and predictor notebooks and reports the selected model's storage path.
+. *03 – Predictor.* Use the dashboard deployment instructions with the selected predictor's artifact path and the AutoGluon runtime. After deployment is Ready, enter its base endpoint and resource name in the scoring cell. You can also use the notebook's optional programmatic deployment if your workbench identity has the required permissions and the recorded Connection points to the artifact bucket.
+. Run the scoring cell with Sally's two sample transactions. Verify that you get one predicted class label per transaction. The notebooks save each stage's state under `automl/outputs/`, including the actual scoring result.
+
+[#python-connection-notes]
+== Reuse an existing workbench or run locally
+
+With the workshop's S4 setup, *My Storage* and *Pipeline Artifacts* share credentials. A workbench with *My Storage* can upload the input CSVs and read the artifacts. Use the *Pipeline Artifacts* connection when deploying in the dashboard, or attach *Pipeline Artifacts* before staging the data if you plan to deploy from Python.
+
+For a custom workbench connection, set `S3_CONNECTION_NAME` to its Kubernetes Secret name if it differs from the workshop defaults. If no Pipelines API endpoint is available in the workbench, first check that its pipeline server is running and restart the workbench. If you need to provide the endpoint explicitly or run outside the workbench, see link:https://github.com/rh-aiservices-bu/fraud-detection/tree/main/automl#before-opening-the-notebooks[Python configuration and troubleshooting^].
